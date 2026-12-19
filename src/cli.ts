@@ -110,8 +110,10 @@ export function selectAccount(
     account = name;
     rest = argv.slice(2);
   }
+  if (!Object.hasOwn(table.accounts, account)) {
+    throw new OpError("usage", "default account is not configured");
+  }
   const config = table.accounts[account];
-  if (!config) throw new OpError("usage", "default account is not configured");
   return { account, config, argv: rest };
 }
 

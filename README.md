@@ -7,7 +7,7 @@ calls four operations. The agent never sees the password and the program contain
 
 - IMAP over implicit TLS only. No SMTP, no sendmail, no STARTTLS downgrade path.
 - Written in TypeScript for Deno and compiled with `deno compile`; the **permission flags are baked into the
-  binary** and each build is locked to one mail server.
+  binary** and each build is locked to its configured mail server(s).
 - Four operations, JSON on stdout, nothing else: `list-new`, `fetch`, `handled-check`, `save-draft`.
 - There is no delete, move, flag, send or arbitrary-folder operation.
 
@@ -71,7 +71,8 @@ safe leaf name, written with `createNew` (never overwriting or following a symli
   child process receives no secret on its command line. (This does not stop the agent from querying the
   Keychain itself; see below.)
 - _The agent sending mail._ There is no SMTP code in the program or its dependency graph (CI fails if any
-  appears), and the binary's network permission is a single `host:port`.
+  appears), and the binary's network permission is the `host:port` of each configured account (one, unless you
+  add accounts).
 - _Destructive mailbox operations._ The IMAP client has a closed command allow-list
   (`CAPABILITY
   AUTHENTICATE LOGIN LIST EXAMINE UID FETCH UID SEARCH APPEND LOGOUT`). Folders are opened with

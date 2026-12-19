@@ -2,7 +2,7 @@ import { assertEquals, assertThrows } from "@std/assert";
 import { run, selectAccount } from "../src/cli.ts";
 import { type AccountTable, type BrokerConfig, DEFAULT_LIMITS } from "../src/config.ts";
 import { OpError } from "../src/session.ts";
-import { resolveBuildConfig } from "../scripts/build.ts";
+import { entrySource, resolveBuildConfig } from "../scripts/build.ts";
 import { checkPermissions } from "../scripts/security_check.ts";
 import { FakeSecrets } from "./support/ctx.ts";
 import { rfc822, standardFolders, startHarness, USER } from "./support/harness.ts";
@@ -201,4 +201,78 @@ Deno.test("security check: multi-endpoint manifests must match the baked set exa
   assertEquals(checkPermissions(perms(m.endpoints), m), []);
   assertEquals(checkPermissions(perms(["imap.example.test:993"]), m).length > 0, true);
   assertEquals(checkPermissions(perms([...m.endpoints, "evil.example.test:25"]), m).length > 0, true);
+});
+
+Deno.test("selectAccount: a default name that is not an own key is refused (no prototype lookup)", () => {
+  const t = { defaultAccount: "constructor", accounts: { first: base() } } as AccountTable;
+  const e = assertThrows(() => selectAccount(["fetch", "1"], t), OpError);
+  assertEquals(e.code, "usage");
+});
+
+Deno.test("run: without --account the default account is used and named", async () => {
+  const h = await startHarness(
+    standardFolders([{ raw: rfc822({ From: "x@example.com", Subject: "s" }, "b\n") }]),
+  );
+  try {
+    const live = (mailbox: string): BrokerConfig =>
+      base({ host: "127.0.0.1", port: h.server.port, mailbox, ca: h.ca });
+    const t: AccountTable = {
+      defaultAccount: "first",
+      accounts: { first: live(USER), second: live("someone-else@example.test") },
+    };
+    const secrets = new FakeSecrets();
+    const c = capture();
+    assertEquals(await run(["list-new", "--after-uid", "0"], t, c.deps(secrets)), 0);
+    assertEquals(JSON.parse(c.writes[0]).account, "first");
+    assertEquals(secrets.calls, [USER]);
+  } finally {
+    await h.close();
+  }
+});
+
+Deno.test("run: an extra account's --batch must be inside its own scratch dir", async () => {
+  const c = capture();
+  const code = await run(
+    ["--account", "second", "save-draft", "--batch", "/var/tmp/slipmail/batch.jsonl"],
+    table,
+    c.deps(new FakeSecrets()),
+  );
+  assertEquals(code, 2);
+  assertEquals(JSON.parse(c.writes[0]).error.code, "usage");
+  // The same file under the account's own dir passes the path check (and then fails to read: no file).
+  const c2 = capture();
+  await run(
+    ["--account", "second", "save-draft", "--batch", "/var/tmp/slipmail/second/batch.jsonl"],
+    table,
+    c2.deps(new FakeSecrets()),
+  );
+  assertEquals(JSON.parse(c2.writes[0]).error.message, "cannot read batch file");
+});
+
+Deno.test("build: host names are lower-cased so endpoints dedupe", () => {
+  const c = resolveBuildConfig(env({
+    ...ok,
+    IMAP_HOST: "IMAP.Example.Test",
+    EXTRA_ACCOUNTS: "x",
+    X_IMAP_HOST: "imap.example.test",
+    X_MAILBOX_ADDRESS: "x@example.test",
+  }));
+  assertEquals(c.endpoints, ["imap.example.test:993"]);
+});
+
+Deno.test("entrySource: single account emits a plain BrokerConfig; extras emit an AccountTable", () => {
+  const single = entrySource(resolveBuildConfig(env(ok)));
+  assertEquals(single.includes("const config: BrokerConfig"), true);
+  assertEquals(single.includes("AccountTable"), false);
+  assertEquals(single.includes("defaultAccount"), false);
+  const multi = entrySource(resolveBuildConfig(env({
+    ...ok,
+    ACCOUNT_NAME: "first",
+    EXTRA_ACCOUNTS: "second",
+    SECOND_IMAP_HOST: "imap.example.test",
+    SECOND_MAILBOX_ADDRESS: "b@example.test",
+  })));
+  assertEquals(multi.includes("const config: AccountTable"), true);
+  assertEquals(multi.includes('defaultAccount: "first"'), true);
+  assertEquals(multi.includes('scratchDir: "/var/tmp/slipmail/second"'), true);
 });
