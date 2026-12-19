@@ -21,6 +21,8 @@ export interface Manifest {
   host: string;
   port: number;
   scratchDir: string;
+  /** All host:port endpoints (multi-account builds). Older manifests have only host and port. */
+  endpoints?: string[];
 }
 
 export function extractMetadata(bytes: Uint8Array): Record<string, unknown> {
@@ -50,9 +52,9 @@ export function checkPermissions(meta: Record<string, unknown>, m: Manifest): st
       errs.push(`permission ${k} is ${JSON.stringify(perms[k])}, expected ${JSON.stringify(want)}`);
     }
   };
-  const endpoint = `${m.host}:${m.port}`;
-  same("allow_net", [endpoint]);
-  same("allow_import", [endpoint]);
+  const endpoints = m.endpoints?.length ? m.endpoints : [`${m.host}:${m.port}`];
+  same("allow_net", endpoints);
+  same("allow_import", endpoints);
   same("allow_run", ["/usr/bin/security"]);
   same("allow_read", [m.scratchDir]);
   same("allow_write", [m.scratchDir]);
@@ -166,5 +168,9 @@ if (import.meta.main) {
     console.error("SECURITY CHECK FAILED:\n - " + errs.join("\n - "));
     Deno.exit(1);
   }
-  console.log(`security check passed for ${manifest.out} (${manifest.host}:${manifest.port})`);
+  console.log(
+    `security check passed for ${manifest.out} (${
+      (manifest.endpoints ?? [`${manifest.host}:${manifest.port}`]).join(", ")
+    })`,
+  );
 }

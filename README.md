@@ -26,6 +26,14 @@ stderr.
 | `slipmail save-draft --to ADDRESS --subject TEXT`                | New message: reads the body from stdin and saves the same multipart text+HTML draft to Drafts, with no `In-Reply-To` / `References`. `ADDRESS` must be one plain address (no display name, list or control characters); the subject is 1-300 characters without control characters. Never sent.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `slipmail save-draft --batch FILE`                               | Saves many new messages in one session. `FILE` is JSON lines, one `{"to","subject","body"}` object per line (exactly those three string keys; max 100 drafts, 4 MiB, bodies up to 256 KiB each, blank lines ignored) and must be an absolute path inside `SCRATCH_DIR`, the only place the binary may read. Every line is validated before anything is saved, so a bad line saves nothing. Prints `count` and each saved `{to, subject}`. If an `APPEND` fails midway, the error says how many drafts were already saved and stops.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 
+### Accounts
+
+A binary can carry more than one mailbox (see [Build](#build)). Pick one with a leading `--account NAME`, e.g.
+`slipmail --account ajmo save-draft --batch FILE`; without it the default account is used. `--account` is
+accepted only as the first argument pair. Success documents from a multi-account build carry `"account"`. Each
+extra account has its own scratch directory, `SCRATCH_DIR/NAME`, which is also where its `--batch` files must
+be. A binary built with a single account behaves exactly as before.
+
 Folders are found through IMAP SPECIAL-USE attributes (`\Sent`, `\Drafts`, `\Archive`, `\All`), then common
 names (`Sent`, `Sent Items`, `Drafts`, `Archive`, `All Mail`, ...), then optional build-time overrides
 (`FOLDER_SENT`, `FOLDER_DRAFTS`, `FOLDER_ARCHIVE`, which take precedence). Missing Sent or Drafts is a hard
@@ -113,10 +121,25 @@ deno task build            # -> dist/slipmail
 deno task security-check   # verifies the baked permissions and dependency graph
 ```
 
-Baked permissions: `--allow-net=$IMAP_HOST:$IMAP_PORT`, `--allow-run=/usr/bin/security` (an absolute path so a
-modified `PATH` cannot substitute another program), `--allow-read` and `--allow-write` on `$SCRATCH_DIR` only,
-`--allow-import` pinned to the same endpoint, and prompts disabled. `SCRATCH_DIR` must be an absolute path
-made of `[A-Za-z0-9._/+@-]` and must exist before first use.
+To add more mailboxes, name the default one with `ACCOUNT_NAME` (default `default`) and list the others in
+`EXTRA_ACCOUNTS`. Each extra account `NAME` reads the same variables with an upper-case `NAME_` prefix:
+
+```sh
+ACCOUNT_NAME=work EXTRA_ACCOUNTS=side \
+SIDE_IMAP_HOST=imap.example.test SIDE_MAILBOX_ADDRESS=side@example.test \
+IMAP_HOST=imap.example.test MAILBOX_ADDRESS=me@example.test SCRATCH_DIR=/var/tmp/slipmail \
+deno task build
+```
+
+Names match `[a-z][a-z0-9]{0,19}`. Every account's `host:port` is baked into the permissions, so adding an
+account on another server widens the network permission to that server too; `security-check` verifies the
+exact list.
+
+Baked permissions: `--allow-net=$IMAP_HOST:$IMAP_PORT` (plus each extra account's endpoint),
+`--allow-run=/usr/bin/security` (an absolute path so a modified `PATH` cannot substitute another program),
+`--allow-read` and `--allow-write` on `$SCRATCH_DIR` only, `--allow-import` pinned to the same endpoint, and
+prompts disabled. `SCRATCH_DIR` must be an absolute path made of `[A-Za-z0-9._/+@-]` and must exist before
+first use.
 
 ## Credentials
 
@@ -127,6 +150,8 @@ shell history):
 ```sh
 security add-generic-password -s slipmail -a me@example.test -w
 ```
+
+Each account needs its own item, with the account equal to that account's mailbox address.
 
 The lookup lives behind the small `SecretStore` interface in `src/secrets.ts`; other stores can be added
 without touching the rest.
