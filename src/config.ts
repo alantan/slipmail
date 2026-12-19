@@ -51,3 +51,15 @@ export const ALLOWED_EXTENSIONS: ReadonlySet<string> = new Set([
   "txt",
   "csv",
 ]);
+
+/** Account names: lower-case letter first, then letters/digits, at most 20 characters. */
+export const ACCOUNT_NAME = /^[a-z][a-z0-9]{0,19}$/;
+
+/**
+ * Several mailboxes baked into one binary. The caller picks one with a leading `--account NAME`;
+ * without it the default account is used. Each account keeps its own host, mailbox and scratch dir.
+ */
+export interface AccountTable {
+  defaultAccount: string;
+  accounts: Record<string, BrokerConfig>;
+}

@@ -1,7 +1,7 @@
 // Command-line front end. Contract: exactly one JSON document on stdout, nothing on stderr.
 // Success is {"ok":true,...}; failure is {"ok":false,"error":{code,message}} with a non-zero exit code.
 
-import type { BrokerConfig } from "./config.ts";
+import { ACCOUNT_NAME, type AccountTable, type BrokerConfig } from "./config.ts";
 import { ImapCommandError, ProtocolError } from "./imap/client.ts";
 import { fetchMessage } from "./ops/fetch.ts";
 import { handledCheck } from "./ops/handled_check.ts";
@@ -27,7 +27,7 @@ export interface CliDeps {
   write: (json: string) => void;
 }
 
-const USAGE = "usage: slipmail list-new --after-uid N | fetch UID | " +
+const USAGE = "usage: slipmail [--account NAME] list-new --after-uid N | fetch UID | " +
   "handled-check UID [--message-id ID] [--uidvalidity N] | save-draft --reply-to UID (body on stdin) | " +
   "save-draft --to ADDRESS --subject TEXT (body on stdin) | save-draft --batch FILE";
 
@@ -89,8 +89,57 @@ export async function readCapped(
   return out;
 }
 
-export async function run(argv: string[], config: BrokerConfig, deps: CliDeps): Promise<number> {
+/**
+ * Picks the account. `--account NAME` is accepted only as the first two arguments, so it can never be
+ * mistaken for a command's own flag or value. Without it the table's default account is used.
+ */
+export function selectAccount(
+  argv: string[],
+  table: AccountTable,
+): { account: string; config: BrokerConfig; argv: string[] } {
+  let account = table.defaultAccount;
+  let rest = argv;
+  if (argv[0] === "--account") {
+    const name = argv[1];
+    if (name === undefined || !ACCOUNT_NAME.test(name)) {
+      throw new OpError("usage", "--account needs an account name");
+    }
+    if (!Object.hasOwn(table.accounts, name)) {
+      throw new OpError("usage", `unknown account; known: ${Object.keys(table.accounts).join(", ")}`);
+    }
+    account = name;
+    rest = argv.slice(2);
+  }
+  if (!Object.hasOwn(table.accounts, account)) {
+    throw new OpError("usage", "default account is not configured");
+  }
+  const config = table.accounts[account];
+  return { account, config, argv: rest };
+}
+
+function isTable(c: BrokerConfig | AccountTable): c is AccountTable {
+  return "accounts" in c;
+}
+
+/**
+ * Runs one command. Given a single BrokerConfig there is one implicit account (and `--account` is
+ * refused as an unknown flag); given an AccountTable, a leading `--account NAME` selects the mailbox
+ * and the success document carries `account`.
+ */
+export async function run(
+  argvIn: string[],
+  configOrTable: BrokerConfig | AccountTable,
+  deps: CliDeps,
+): Promise<number> {
   try {
+    let config: BrokerConfig;
+    let argv = argvIn;
+    let account: string | undefined;
+    if (isTable(configOrTable)) {
+      ({ account, config, argv } = selectAccount(argvIn, configOrTable));
+    } else {
+      config = configOrTable;
+    }
     const [cmd, ...rest] = argv;
     let result: unknown;
     switch (cmd) {
@@ -199,7 +248,9 @@ export async function run(argv: string[], config: BrokerConfig, deps: CliDeps): 
       default:
         throw new OpError("usage", USAGE);
     }
-    deps.write(JSON.stringify({ ok: true, ...(result as object) }));
+    deps.write(
+      JSON.stringify({ ok: true, ...(account === undefined ? {} : { account }), ...(result as object) }),
+    );
     return 0;
   } catch (e) {
     const { code, message, exit } = describe(e);
